@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	kaitov1alpha1 "github.com/kaito-project/kaito/api/v1alpha1"
@@ -124,22 +125,57 @@ func ValidateIndexExistsInRAGEngine(ragEngineName, ragEngineNamespace, indexName
 }
 
 func StartPortForward(ragEngineName, ragEngineNamespace string, localPort int) types.Action {
+	// Port-forward streams are dropped by the API server after a period of
+	// inactivity (e.g. while waiting for the next scheduled indexing run), so
+	// keep re-establishing the forward until cleanup stops it.
+	var (
+		mu     sync.Mutex
+		stopCh chan struct{}
+		doneCh chan struct{}
+	)
+
 	return types.Action{
 		Name: "Start Port Forward to RAG Engine",
 		RunFunc: func(ctx context.Context, logger *slog.Logger, testContext *types.TestContext) error {
 			logger.Info("Setting up port forwarding to RAG Engine", "ragEngine", ragEngineName)
-			pf, err := createPortForwarder(context.Background(), testContext, ragEngineNamespace, ragEngineName, localPort, 5000)
+			stop := make(chan struct{})
+			pf, err := createPortForwarder(context.Background(), testContext, ragEngineNamespace, ragEngineName, localPort, 5000, stop)
 			if err != nil {
 				return fmt.Errorf("failed to create port forwarder: %w", err)
 			}
+
+			mu.Lock()
+			stopCh = stop
+			doneCh = make(chan struct{})
 			testContext.PortForwarder = pf
-			go func() {
-				logger.Info("Starting port forwarding to RAG Engine", "ragEngine", ragEngineName)
-				if err := testContext.PortForwarder.ForwardPorts(); err != nil {
-					logger.Error("port forwarding to rag engine failed", "error", err)
+			mu.Unlock()
+
+			go func(stop <-chan struct{}, done chan<- struct{}) {
+				defer close(done)
+				for {
+					logger.Info("Starting port forwarding to RAG Engine", "ragEngine", ragEngineName)
+					if err := pf.ForwardPorts(); err != nil {
+						logger.Warn("port forwarding to rag engine ended with error", "error", err)
+					}
+					select {
+					case <-stop:
+						logger.Info("Port forwarding to RAG Engine stopped", "ragEngine", ragEngineName)
+						return
+					case <-time.After(2 * time.Second):
+					}
+
+					logger.Info("Re-establishing port forwarding to RAG Engine", "ragEngine", ragEngineName)
+					next, err := createPortForwarder(context.Background(), testContext, ragEngineNamespace, ragEngineName, localPort, 5000, stop)
+					if err != nil {
+						logger.Warn("failed to recreate port forwarder, will retry", "error", err)
+						continue
+					}
+					mu.Lock()
+					pf = next
+					testContext.PortForwarder = next
+					mu.Unlock()
 				}
-				logger.Info("Port forwarding to RAG Engine ended", "ragEngine", ragEngineName)
-			}()
+			}(stopCh, doneCh)
 
 			time.Sleep(5 * time.Second)
 			logger.Info("Updating RAG client base URL to use port forwarding", "ragEngine", ragEngineName)
@@ -149,16 +185,30 @@ func StartPortForward(ragEngineName, ragEngineNamespace string, localPort int) t
 		},
 		CleanupFunc: func(ctx context.Context, logger *slog.Logger, testContext *types.TestContext) error {
 			logger.Info("Stopping port forwarding to RAG Engine", "ragEngine", ragEngineName)
+			mu.Lock()
+			if stopCh == nil {
+				mu.Unlock()
+				return nil
+			}
+			close(stopCh)
+			stopCh = nil
 			if testContext.PortForwarder != nil {
-				logger.Info("port fowarder is not nil, trying to safe close", "ragEngine", ragEngineName)
 				testContext.PortForwarder.Close()
+			}
+			done := doneCh
+			mu.Unlock()
+
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				logger.Warn("timed out waiting for port forwarding to stop", "ragEngine", ragEngineName)
 			}
 			return nil
 		},
 	}
 }
 
-func createPortForwarder(ctx context.Context, testContext *types.TestContext, namespace, podName string, localPort, podPort int) (*portforward.PortForwarder, error) {
+func createPortForwarder(ctx context.Context, testContext *types.TestContext, namespace, podName string, localPort, podPort int, stopCh <-chan struct{}) (*portforward.PortForwarder, error) {
 	podList := &corev1.PodList{}
 	if err := testContext.Cluster.KubeClient.List(ctx, podList,
 		client.InNamespace(namespace),
@@ -199,5 +249,5 @@ func createPortForwarder(ctx context.Context, testContext *types.TestContext, na
 	out := os.Stdout
 	errOut := os.Stderr
 
-	return portforward.New(dialer, ports, make(chan struct{}), make(chan struct{}), out, errOut)
+	return portforward.New(dialer, ports, stopCh, make(chan struct{}), out, errOut)
 }

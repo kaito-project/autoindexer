@@ -44,10 +44,13 @@ func RunE2ETestSuite(ctx context.Context) error {
 	errorGroup, gCtx := errgroup.WithContext(ctx)
 	for _, test := range concurrentTests {
 		t := test // capture the current test in the loop variable
+		// Each concurrent test needs its own context: actions store per-test
+		// state (RAG client, port forwarder) on it.
+		tc := &types.TestContext{Cluster: testContext.Cluster}
 		errorGroup.Go(func() error {
 			testCtx, cancel := context.WithTimeout(gCtx, 30*time.Minute)
 			defer cancel()
-			if err := t.Run(testCtx, logger.With("test", t.GetName()), testContext); err != nil {
+			if err := t.Run(testCtx, logger.With("test", t.GetName()), tc); err != nil {
 				return fmt.Errorf("failed to run test %s: %w", t.GetName(), err)
 			}
 			return nil

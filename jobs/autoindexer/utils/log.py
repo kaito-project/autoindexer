@@ -23,8 +23,9 @@ import os
 # OpenTelemetry imports
 from opentelemetry._logs import set_logger_provider
 from opentelemetry.instrumentation.logging import LoggingInstrumentor
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, ConsoleLogExporter
+from opentelemetry.instrumentation.logging.handler import LoggingHandler
+from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, ConsoleLogRecordExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.semconv.attributes.service_attributes import SERVICE_NAME, SERVICE_VERSION
 
@@ -69,7 +70,7 @@ def configure_otel_logging(log_level: str = "INFO", namespace: str = None, autoi
     set_logger_provider(logger_provider)
     
     # Configure console exporter for stdout logging
-    console_exporter = ConsoleLogExporter()
+    console_exporter = ConsoleLogRecordExporter()
     processor = BatchLogRecordProcessor(console_exporter)
     logger_provider.add_log_record_processor(processor)
     

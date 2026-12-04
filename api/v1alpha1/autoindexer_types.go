@@ -263,7 +263,7 @@ type AzureWorkloadIdentity struct {
 	ClientID string `json:"clientID"`
 
 	// TenantID of the workload identity
-	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Optional
 	TenantID string `json:"tenantID,omitempty"`
 }
 

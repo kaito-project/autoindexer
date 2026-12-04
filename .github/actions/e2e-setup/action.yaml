@@ -8,11 +8,11 @@ inputs:
   region:
     description: "the azure location to run the e2e test in"
     required: false
-    default: "eastus"
+    default: "westus2"
   k8s_version:
     description: "the kubernetes version for the aks cluster"
     required: false
-    default: "1.32.0"
+    default: "1.35"
 
 outputs:
   cluster_name:
@@ -21,7 +21,7 @@ outputs:
     description: "Registry value"
 
 env:
-  GO_VERSION: "1.24"
+  GO_VERSION: "1.26"
 
 runs:
   using: "composite"
@@ -42,13 +42,13 @@ runs:
         echo "REGION=${{ env.REGION }}" >> $GITHUB_ENV
         echo "K8S_VERSION=${{ env.K8S_VERSION }}" >> $GITHUB_ENV
       env:
-        REGION: eastus
+        REGION: ${{ inputs.region }}
         K8S_VERSION: ${{ inputs.k8s_version }}
 
-    - name: Set up Go 1.24
+    - name: Set up Go 1.26
       uses: actions/setup-go@v5.2.0
       with:
-        go-version: "1.24"
+        go-version: "1.26"
 
     - name: Install Azure CLI latest
       shell: bash
@@ -93,7 +93,8 @@ runs:
           az aks create  --name "${{ env.CLUSTER_NAME }}" --resource-group "${{ env.CLUSTER_NAME }}" \
           --location "${{ env.REGION }}" --attach-acr "${{ env.CLUSTER_NAME }}" \
           --kubernetes-version "${{ env.K8S_VERSION }}" --generate-ssh-keys --node-provisioning-mode Auto \
-          --enable-managed-identity --enable-workload-identity --enable-oidc-issuer --node-vm-size Standard_D2d_v4 -o none
+          --enable-managed-identity --enable-workload-identity --enable-oidc-issuer --node-vm-size Standard_D2d_v4 \
+          --enable-aad -o none
 
     - name: Create node pool for RAG workloads
       uses: azure/CLI@v2.2.0
@@ -110,9 +111,10 @@ runs:
     - name: Install KAITO RAGEngine helm chart
       shell: bash
       run: |
-        az aks get-credentials --name "${{ env.CLUSTER_NAME }}" --resource-group "${{ env.CLUSTER_NAME }}" --overwrite-existing
+        az aks get-credentials --name "${{ env.CLUSTER_NAME }}" --resource-group "${{ env.CLUSTER_NAME }}" --overwrite-existing --admin
         helm repo add kaito https://kaito-project.github.io/kaito/charts/kaito
         helm repo update
         helm upgrade --install kaito-ragengine kaito/ragengine \
+          --version 0.12.0 \
           --namespace kaito-ragengine \
           --create-namespace

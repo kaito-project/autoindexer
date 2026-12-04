@@ -12,12 +12,12 @@ on:
         type: string
         description: "the azure location to run the e2e test in"
         required: false
-        default: "eastus"
+        default: "westus2"
       k8s_version:
         type: string
         description: "the kubernetes version for the aks cluster"
         required: false
-        default: "1.32.0"
+        default: "1.35"
       keep_resource_group:
         type: string
         description: "Whether to keep the resource group after tests complete (for debugging)"
@@ -25,7 +25,7 @@ on:
         default: "false"
 
 env:
-  GO_VERSION: "1.24"
+  GO_VERSION: "1.26"
 
 permissions:
   id-token: write # This is required for requesting the JWT
@@ -101,7 +101,7 @@ jobs:
       
       - name: Run e2e test
         run: |
-          az aks get-credentials --name "${{ env.CLUSTER_NAME }}" --resource-group "${{ env.CLUSTER_NAME }}" --overwrite-existing
+          az aks get-credentials --name "${{ env.CLUSTER_NAME }}" --resource-group "${{ env.CLUSTER_NAME }}" --overwrite-existing --admin
           make autoindexer-e2e-test
         env:
           CLUSTER_NAME: ${{ env.CLUSTER_NAME }}
